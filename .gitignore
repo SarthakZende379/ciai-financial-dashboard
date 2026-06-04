@@ -1,0 +1,13 @@
+.env
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+
+# Large cached SEC responses and embeddings — commit structure, not blobs
+data/cache/
+data/faiss/
+data/filings/
+
+# Eval outputs (regenerate with run_eval.py)
+eval/results.md
