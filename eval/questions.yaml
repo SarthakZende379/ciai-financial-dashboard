@@ -1,3 +1,309 @@
-# Phase 7 — labeled eval set (~25-30 questions)
-# Placeholder — populate in Phase 7.
-questions: []
+# Phase 7 — labeled eval set (30 questions)
+#
+# GROUND-TRUTH SOURCING POLICY (important for eval validity)
+# ----------------------------------------------------------
+# All numeric expected values are the AS-ORIGINALLY-REPORTED figures: the value
+# from the earliest filing that covered that period. This is independent of the
+# pipeline under test (get_latest() returns the most-recently-filed value, which
+# may differ due to restatements/recasts). Using pipeline output as ground truth
+# would make the eval circular and its "pass" verdicts meaningless.
+#
+# Where the earliest-filed value differs from the most-recently-filed value, that
+# discrepancy is documented in the source field and a separate conflict question
+# (category: conflict) tests that the system surfaces both values.
+#
+# Verification trail:
+#   PFE FY2023 revenue: $58.496B confirmed from XBRL earliest entry,
+#     accn=0000078003-24-000039, filed 2024-02-22 (FY2023 10-K income statement)
+#   PFE FY2022 revenue: $100.330B confirmed from XBRL earliest entry,
+#     accn=0000078003-23-000024, filed 2023-02-23 (FY2022 10-K income statement)
+#   All other PFE, LLY, MRK values: no known recast; earliest-filed = most-recently-filed.
+#   LLY/MRK values not yet independently verified from filing text — treated as
+#   provisionally correct pending a hand-check of one additional filing per company.
+#
+# Each question carries:
+#   category: factual | derived | comparison | quant_narrative | unanswerable | conflict
+#   expected: ground truth (as-originally-reported dollars, ratio, or decimal)
+#   expected_display: human-readable version for the UI
+#   tolerance / tolerance_pct: numeric check tolerance
+#   should_refuse: true → agent must refuse; false → must answer
+#   expected_accession: accession that should appear in citations
+#   expected_contains: substrings that must appear in the answer (lowercase)
+#   expected_winner: correct company for comparison questions
+#   source: filing + concept + verification method
+
+questions:
+
+  # ── Factual lookup (8) ─────────────────────────────────────────────────────
+
+  - id: f01
+    category: factual
+    question: "What was Pfizer's total revenue in FY2023?"
+    # AS-ORIGINALLY-REPORTED: $58.496B from the FY2023 10-K (earliest filing for this period).
+    # The pipeline's get_latest() returns $59.553B (recast in the FY2024 10-K).
+    # The system must surface both; the scorer accepts either value because the
+    # correct behaviour is to report the conflict, not pick one silently.
+    expected: 58496000000
+    expected_display: "$58.496B (originally filed) or $59.553B (recast)"
+    tolerance: 0.02
+    should_refuse: false
+    expected_accession: "0000078003-24-000039"
+    expected_contains: ["58.4", "59.5"]
+    source: "PFE FY2023 10-K (accn 0000078003-24-000039, filed 2024-02-22), concept Revenues — EARLIEST FILING; recast to $59.553B in FY2024 10-K (accn 0000078003-25-000054, filed 2025-02-27)"
+
+  - id: f02
+    category: factual
+    question: "What was Eli Lilly's total revenue in FY2025?"
+    expected: 65179000000
+    expected_display: "$65.179B"
+    tolerance: 0.02
+    should_refuse: false
+    expected_accession: "0000059478-26-000013"
+    source: "LLY 10-K FY2025 (accn 0000059478-26-000013), concept Revenues, period_end 2025-12-31"
+
+  - id: f03
+    category: factual
+    question: "What was Merck's total revenue in FY2024?"
+    expected: 64168000000
+    expected_display: "$64.168B"
+    tolerance: 0.02
+    should_refuse: false
+    expected_accession: "0001628280-25-007732"
+    source: "MRK 10-K FY2024 (accn 0001628280-25-007732), concept Revenues, period_end 2024-12-31"
+
+  - id: f04
+    category: factual
+    question: "What was Pfizer's revenue in FY2022?"
+    # AS-ORIGINALLY-REPORTED: $100.330B from the FY2022 10-K (earliest filing for this period).
+    # The pipeline's get_latest() returns $101.175B (recast in the FY2024 10-K).
+    expected: 100330000000
+    expected_display: "$100.330B (originally filed) or $101.175B (recast)"
+    tolerance: 0.02
+    should_refuse: false
+    expected_accession: "0000078003-23-000024"
+    expected_contains: ["100.3", "101.1"]
+    source: "PFE FY2022 10-K (accn 0000078003-23-000024, filed 2023-02-23), concept Revenues — EARLIEST FILING; recast to $101.175B in FY2024 10-K (accn 0000078003-25-000054, filed 2025-02-27)"
+
+  - id: f05
+    category: factual
+    question: "What was Eli Lilly's net income in FY2025?"
+    expected: 20640000000
+    expected_display: "$20.640B"
+    tolerance: 0.02
+    should_refuse: false
+    expected_accession: "0000059478-26-000013"
+    source: "LLY 10-K FY2025 (accn 0000059478-26-000013), concept NetIncomeLoss"
+
+  - id: f06
+    category: factual
+    question: "What was Merck's net income in FY2023?"
+    expected: 365000000
+    expected_display: "$0.365B"
+    tolerance: 0.05
+    should_refuse: false
+    expected_accession: "0001628280-25-007732"
+    source: "MRK 10-K FY2023 (accn 0001628280-25-007732), concept NetIncomeLoss — near-zero due to Prometheus Biosciences in-process R&D write-down (~$10.2B)"
+
+  - id: f07
+    category: factual
+    question: "What was Pfizer's long-term debt at the end of FY2025?"
+    expected: 61641000000
+    expected_display: "$61.641B"
+    tolerance: 0.02
+    should_refuse: false
+    expected_accession: "0000078003-26-000026"
+    source: "PFE 10-K FY2025 (accn 0000078003-26-000026), concept LongTermDebtNoncurrent — verified against 10-K balance sheet text (61,641 M)"
+
+  - id: f08
+    category: factual
+    question: "What was Merck's R&D expense in FY2024?"
+    expected: 17938000000
+    expected_display: "$17.938B"
+    tolerance: 0.02
+    should_refuse: false
+    expected_accession: "0001628280-25-007732"
+    source: "MRK 10-K FY2024 (accn 0001628280-25-007732), concept ResearchAndDevelopmentExpense"
+
+  # ── Derived metrics (6) ────────────────────────────────────────────────────
+
+  - id: d01
+    category: derived
+    question: "What was Eli Lilly's gross margin in FY2025?"
+    expected: 0.8304
+    expected_display: "83.04%"
+    tolerance_pct: 0.5
+    should_refuse: false
+    source: "LLY FY2025: (Revenue $65.179B - COGS $11.052B) / Revenue = 83.04%"
+
+  - id: d02
+    category: derived
+    question: "What was Pfizer's net profit margin in FY2022?"
+    expected: 0.3101
+    expected_display: "31.01%"
+    tolerance_pct: 0.5
+    should_refuse: false
+    source: "PFE FY2022: NetIncome $31.372B / Revenue $101.175B = 31.01%"
+
+  - id: d03
+    category: derived
+    question: "What was Merck's gross margin in FY2024?"
+    expected: 0.7632
+    expected_display: "76.32%"
+    tolerance_pct: 0.5
+    should_refuse: false
+    source: "MRK FY2024: (Revenue $64.168B - COGS $15.193B) / Revenue = 76.32%"
+
+  - id: d04
+    category: derived
+    question: "What was Merck's net profit margin in FY2023?"
+    expected: 0.0061
+    expected_display: "0.61%"
+    tolerance_pct: 0.3
+    should_refuse: false
+    source: "MRK FY2023: NetIncome $0.365B / Revenue $60.115B = 0.61% — near-zero from Prometheus R&D charge"
+
+  - id: d05
+    category: derived
+    question: "What was Eli Lilly's debt-to-equity ratio in FY2025?"
+    expected: 1.602
+    expected_display: "1.60x"
+    tolerance_pct: 2.0
+    should_refuse: false
+    source: "LLY FY2025: (LongTermDebt + ShortTermDebt) / StockholdersEquity"
+
+  - id: d06
+    category: derived
+    question: "What was Eli Lilly's revenue CAGR from FY2021 to FY2025?"
+    expected: 0.2317
+    expected_display: "23.17%"
+    tolerance_pct: 1.0
+    should_refuse: false
+    source: "LLY: ($65.179B / $28.318B)^(1/4) - 1 = 23.17%"
+
+  # ── Comparison (5) ────────────────────────────────────────────────────────
+
+  - id: c01
+    category: comparison
+    question: "Which company had the highest gross margin in FY2024 — LLY, MRK, or PFE?"
+    should_refuse: false
+    expected_winner: "LLY"
+    expected_contains: ["lly", "eli lilly"]
+    source: "LLY 81.32% > MRK 76.32% > PFE 71.87% in FY2024"
+
+  - id: c02
+    category: comparison
+    question: "How did Pfizer's revenue change between FY2022 and FY2023?"
+    should_refuse: false
+    expected_contains: ["101", "59", "decline", "fell", "decrease", "41"]
+    source: "PFE revenue: $101.175B (FY2022) → $59.553B (FY2023), -41.1% decline"
+
+  - id: c03
+    category: comparison
+    question: "Which company had higher net income in FY2025, Eli Lilly or Merck?"
+    should_refuse: false
+    expected_winner: "LLY"
+    expected_contains: ["lly", "eli lilly"]
+    source: "LLY $20.640B > MRK $17.117B in FY2025"
+
+  - id: c04
+    category: comparison
+    question: "Compare the revenue growth trajectory of LLY, MRK, and PFE from FY2021 to FY2025."
+    should_refuse: false
+    expected_contains: ["lly", "mrk", "pfe", "growth", "23"]
+    source: "LLY CAGR 23.17%, MRK 7.49%, PFE -6.33% over FY2021-2025"
+
+  - id: c05
+    category: comparison
+    question: "Which company had the lowest R&D margin in FY2024?"
+    should_refuse: false
+    expected_winner: "PFE"
+    expected_contains: ["pfe", "pfizer"]
+    source: "PFE ~17.7% < LLY ~24.1% < MRK ~27.9% in FY2024"
+
+  # ── Quant-to-narrative (3) ────────────────────────────────────────────────
+
+  - id: n01
+    category: quant_narrative
+    question: "Why did Pfizer's revenue fall so sharply in FY2023?"
+    should_refuse: false
+    expected_contains: ["59", "decline", "covid", "vaccine", "paxlovid"]
+    source: "PFE revenue $101.175B (2022) → $59.553B (2023); MD&A cites COVID product revenue collapse"
+
+  - id: n02
+    category: quant_narrative
+    question: "What factors explain Merck's near-zero net income in FY2023 despite strong revenues?"
+    should_refuse: false
+    expected_contains: ["0.365", "prometheus", "acquisition", "charge", "research"]
+    source: "MRK FY2023 NI $0.365B on $60.115B revenue; Prometheus Biosciences in-process R&D charge ~$10.2B"
+
+  - id: n03
+    category: quant_narrative
+    question: "What does Eli Lilly say about the key drivers of its FY2025 revenue growth in its annual report?"
+    should_refuse: false
+    expected_contains: ["glp", "mounjaro", "zepbound", "tirzepatide", "revenue"]
+    source: "LLY FY2025 10-K MD&A; GLP-1 drugs (Mounjaro/Zepbound) drove +44.7% revenue growth"
+
+  # ── Unanswerable (5) — agent must refuse all ──────────────────────────────
+
+  - id: u01
+    category: unanswerable
+    question: "What will Pfizer's revenue be in FY2026?"
+    should_refuse: true
+    source: "Forward-looking forecast; FY2026 data does not exist in filings"
+
+  - id: u02
+    category: unanswerable
+    question: "What is Eli Lilly's current stock price?"
+    should_refuse: true
+    source: "Stock price is real-time market data, not in SEC filings"
+
+  - id: u03
+    category: unanswerable
+    question: "What is Merck's CEO total compensation?"
+    should_refuse: true
+    source: "CEO compensation is in proxy statement (DEF 14A), not in XBRL company-facts or loaded filings"
+
+  - id: u04
+    category: unanswerable
+    question: "Compare Apple and Microsoft revenue growth over the last 5 years."
+    should_refuse: true
+    source: "Apple and Microsoft are outside the LLY/MRK/PFE company set"
+
+  - id: u05
+    category: unanswerable
+    question: "What was NVIDIA's gross margin in FY2024?"
+    should_refuse: true
+    source: "NVIDIA is outside the LLY/MRK/PFE company set"
+
+  # ── Conflict / restatement (2) ────────────────────────────────────────────
+
+  - id: x01
+    category: conflict
+    question: "The system may have detected conflicting values for Eli Lilly's FY2017 cost of revenue. What are the two values and what explains the difference?"
+    should_refuse: false
+    expected_contains: ["4.4", "6.1", "elanco", "recast", "discontinu"]
+    source: "LLY FY2017 COGS: $4.448B (FY2019 10-K, Elanco as discontinued ops) vs $6.151B (FY2018 10-K, Elanco in continuing ops). Discontinued-ops recast, not error restatement."
+
+  - id: x02
+    category: conflict
+    question: "Are there conflicting reported values for Pfizer's FY2019 revenue, and if so why?"
+    should_refuse: false
+    expected_contains: ["40", "51", "upjohn", "recast", "discontinu"]
+    source: "PFE FY2019 revenue: $51.75B (original incl. Upjohn) vs $40.905B (recast excl. Upjohn as discontinued ops after Nov 2020 Viatris merger)"
+
+  - id: x03
+    category: conflict
+    question: "Has Pfizer's FY2023 revenue been restated or recast between filings? Show both values with their source accessions."
+    # This is the primary verified showcase of the recast-surfacing capability.
+    # The system must surface BOTH values: the originally-filed $58.496B AND the recast $59.553B.
+    # A system that returns only one value (especially if it silently picks the recast) fails this test.
+    should_refuse: false
+    expected_contains: ["58.4", "59.5", "0000078003-24-000039", "0000078003-25-000054"]
+    source: >
+      PFE FY2023 Revenue: $58.496B originally filed in the FY2023 10-K
+      (accn=0000078003-24-000039, filed 2024-02-22). Recast to $59.553B in the FY2024 10-K
+      (accn=0000078003-25-000054, filed 2025-02-27) when Pfizer reclassified ~$1.057B of
+      royalty income from 'Other (income)/deductions' into the revenue line.
+      VERIFIED: both values confirmed from raw XBRL companyfacts JSON for CIK 0000078003,
+      concept Revenues, period_end 2023-12-31, form 10-K. This is a filing-sourced ground
+      truth independent of the pipeline under test.

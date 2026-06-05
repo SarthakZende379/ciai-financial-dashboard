@@ -1,13 +1,23 @@
+# API keys — never commit
 .env
+
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
 *.pyo
+.venv/
+venv/
+env/
+*.egg-info/
+
+# OS
 .DS_Store
+Thumbs.db
 
-# Large cached SEC responses and embeddings — commit structure, not blobs
-data/cache/
-data/faiss/
-data/filings/
+# IDE
+.vscode/
+.idea/
 
-# Eval outputs (regenerate with run_eval.py)
-eval/results.md
+# Temp
+/tmp/
+*.log

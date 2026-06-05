@@ -117,6 +117,7 @@ def classify(state: AgentState) -> dict:
         "facts": [],
         "metrics": [],
         "chunks": [],
+        "conflicts": [],
         "retries_left": 2,
         "verify_passed": False,
         "verify_issues": [],
@@ -135,9 +136,15 @@ def route_after_classify(state: AgentState) -> str:
 # ---------------------------------------------------------------------------
 
 def lookup_facts(state: AgentState) -> dict:
-    """Query the fact store for core labels across all specified companies and years."""
+    """Query the fact store for core labels across all specified companies and years.
+
+    Also calls get_conflicts() for each (company, label, year) so that any value
+    that was restated or recast between filings is surfaced rather than silently
+    resolved by get_latest()'s most-recently-filed preference.
+    """
     store = _get_fact_store()
     facts: list[FinancialFact] = []
+    conflicts: list[dict] = []
 
     for company in state["companies"]:
         for year in state["fiscal_years"]:
@@ -146,7 +153,26 @@ def lookup_facts(state: AgentState) -> dict:
                 if f is not None:
                     facts.append(f)
 
-    return {"facts": facts}
+                # Check for multi-filing conflicts on this exact (company, label, year)
+                conflict_facts = store.get_conflicts(company, label, year, state["fiscal_period"])
+                if conflict_facts:
+                    # Sort by accession so earliest-filed comes first
+                    sorted_cf = sorted(conflict_facts, key=lambda x: x.accession)
+                    unique_vals = sorted({cf.value for cf in sorted_cf})
+                    if len(unique_vals) > 1:
+                        conflicts.append({
+                            "company": company,
+                            "label": label,
+                            "fiscal_year": year,
+                            "earliest_accn": sorted_cf[0].accession,
+                            "earliest_value": sorted_cf[0].value,
+                            "latest_accn": sorted_cf[-1].accession,
+                            "latest_value": sorted_cf[-1].value,
+                            "all_values": [cf.value for cf in sorted_cf],
+                            "all_accessions": [cf.accession for cf in sorted_cf],
+                        })
+
+    return {"facts": facts, "conflicts": conflicts}
 
 
 # ---------------------------------------------------------------------------
@@ -243,9 +269,24 @@ Output format: 2–4 concise paragraphs, then a blank line, then "SOURCES:" foll
 one bullet per cited accession with company, form, section, and filing date."""
 
 def _format_context(facts: list[FinancialFact], metrics: list[ComputedMetric],
-                    chunks: list[NarrativeChunk]) -> str:
+                    chunks: list[NarrativeChunk],
+                    conflicts: list[dict] | None = None) -> str:
     """Format retrieved context for the synthesize prompt."""
     parts: list[str] = []
+
+    if conflicts:
+        parts.append("⚠ FILING CONFLICTS — MANDATORY: surface BOTH values with accession numbers:")
+        for c in conflicts:
+            parts.append(
+                f"  {c['company']} FY{c['fiscal_year']} {c['label']}: "
+                f"${c['earliest_value']/1e9:.3f}B as originally filed (accn {c['earliest_accn']}) "
+                f"vs ${c['latest_value']/1e9:.3f}B in the most recently filed version "
+                f"(accn {c['latest_accn']}). "
+                f"You MUST report both figures and both accession numbers. "
+                f"The difference (${abs(c['latest_value']-c['earliest_value'])/1e9:.3f}B) "
+                f"reflects a reclassification between filings."
+            )
+        parts.append("")
 
     if facts:
         parts.append("FINANCIAL FACTS (raw XBRL — exact values, raw USD):")
@@ -285,7 +326,10 @@ def _format_context(facts: list[FinancialFact], metrics: list[ComputedMetric],
 
 def synthesize(state: AgentState) -> dict:
     """Generate a grounded answer using only the provided facts, metrics, and chunks."""
-    context = _format_context(state["facts"], state["metrics"], state["chunks"])
+    context = _format_context(
+        state["facts"], state["metrics"], state["chunks"],
+        conflicts=state.get("conflicts") or [],
+    )
     llm = get_llm()
     response = llm.invoke([
         SystemMessage(content=_SYNTH_SYSTEM),
@@ -325,12 +369,28 @@ def _near(a: float, b: float, tol: float = 0.02) -> bool:
     return abs(a - b) / abs(b) <= tol
 
 
-def _allowed_dollar_values(facts: list[FinancialFact], metrics: list[ComputedMetric]) -> list[float]:
-    """All dollar-denominated values the LLM was allowed to reference."""
+def _allowed_dollar_values(
+    facts: list[FinancialFact],
+    metrics: list[ComputedMetric],
+    conflicts: list[dict] | None = None,
+) -> list[float]:
+    """All dollar-denominated values the LLM was allowed to reference.
+
+    Includes BOTH values from any conflict (the originally-filed AND the recast),
+    so the deterministic check doesn't false-fail when the answer correctly reports
+    both figures side-by-side.
+    """
     vals = [f.value for f in facts]
     for m in metrics:
         if "Margin" not in m.name and "Growth" not in m.name and "CAGR" not in m.name and "Equity" not in m.name:
             vals.append(m.value)
+    if conflicts:
+        for c in conflicts:
+            vals.extend(c.get("all_values", []))
+            # Also allow the delta amount — the LLM naturally says "the difference is $X"
+            all_v = c.get("all_values", [])
+            if len(all_v) >= 2:
+                vals.append(abs(max(all_v) - min(all_v)))
     return vals
 
 
@@ -343,7 +403,7 @@ def _allowed_pct_values(metrics: list[ComputedMetric]) -> list[float]:
     return pcts
 
 
-def _deterministic_check(draft: str, facts: list, metrics: list) -> tuple[bool, list[str]]:
+def _deterministic_check(draft: str, facts: list, metrics: list, conflicts: list | None = None) -> tuple[bool, list[str]]:
     """Check dollar-amount claims in the draft against provided facts and metrics.
 
     Only checks explicit dollar tokens (e.g. $65.2B) — NOT percentages. Percentages
@@ -355,7 +415,7 @@ def _deterministic_check(draft: str, facts: list, metrics: list) -> tuple[bool, 
     fact or metric value within 2% tolerance — this is the deterministic hallucination guard.
     """
     issues: list[str] = []
-    allowed_dollars = _allowed_dollar_values(facts, metrics)
+    allowed_dollars = _allowed_dollar_values(facts, metrics, conflicts)
 
     if not allowed_dollars:
         # No dollar facts provided — nothing to check deterministically
@@ -391,7 +451,8 @@ def verify(state: AgentState) -> dict:
     chunks = state["chunks"]
 
     # ── Step 1: deterministic numeric check ──────────────────────────────────
-    determ_passed, determ_issues = _deterministic_check(draft, facts, metrics)
+    conflicts = state.get("conflicts") or []
+    determ_passed, determ_issues = _deterministic_check(draft, facts, metrics, conflicts)
 
     all_issues = list(determ_issues)
 

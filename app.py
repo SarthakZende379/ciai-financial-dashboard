@@ -9,6 +9,8 @@ All numbers on screen trace back to a FinancialFact or ComputedMetric with
 accession number and source URL. No LLM produced any number shown here.
 """
 
+from pathlib import Path
+
 import streamlit as st
 import plotly.graph_objects as go
 import pandas as pd
@@ -54,8 +56,14 @@ def load_store():
 # ---------------------------------------------------------------------------
 
 def line_chart(df: pd.DataFrame, y_col: str, title: str, y_fmt: str = "value") -> go.Figure:
-    """Multi-company line chart with hover provenance."""
+    """Multi-company line chart with hover provenance.
+
+    If the DataFrame has a boolean 'has_conflict' column, data points where a
+    filing recast exists are rendered with a diamond marker (distinct shape) so
+    the reader knows the hover tooltip carries both the original and recast values.
+    """
     fig = go.Figure()
+    has_conflict_col = "has_conflict" in df.columns
     for ticker in [t for t in TICKERS if t in df["ticker"].values]:
         sub = df[df["ticker"] == ticker].sort_values("year")
         if sub.empty:
@@ -71,6 +79,25 @@ def line_chart(df: pd.DataFrame, y_col: str, title: str, y_fmt: str = "value") -
             hovertext=hover,
             hoverinfo="text",
         ))
+        # Overlay diamond markers on recast points
+        if has_conflict_col:
+            conflict_sub = sub[sub["has_conflict"] == True]
+            if not conflict_sub.empty:
+                fig.add_trace(go.Scatter(
+                    x=conflict_sub["year"],
+                    y=conflict_sub[y_col],
+                    name=f"{TICKER_NAMES[ticker]} (recast ⚠️)",
+                    mode="markers",
+                    marker=dict(
+                        symbol="diamond",
+                        size=13,
+                        color=COLORS[ticker],
+                        line=dict(color="white", width=2),
+                    ),
+                    hovertext=conflict_sub["hover"] if "hover" in conflict_sub else None,
+                    hoverinfo="text",
+                    showlegend=True,
+                ))
     fig.update_layout(
         title=title,
         xaxis_title="Fiscal Year",
@@ -137,18 +164,39 @@ def build_revenue_df(store, tickers, min_yr, max_yr):
     for t in tickers:
         for f in store.get_series(t, "Revenue"):
             if min_yr <= f.fiscal_year <= max_yr:
+                # Check whether this year has a recast conflict
+                conflicts = store.get_conflicts(t, "Revenue", f.fiscal_year)
+                unique_vals = sorted({cf.value for cf in conflicts})
+                has_conflict = len(unique_vals) > 1
+                if has_conflict:
+                    sorted_cf = sorted(conflicts, key=lambda x: x.accession)
+                    original_val = sorted_cf[0].value
+                    original_accn = sorted_cf[0].accession
+                    recast_val = sorted_cf[-1].value
+                    recast_accn = sorted_cf[-1].accession
+                    hover = (
+                        f"{TICKER_NAMES[t]} FY{f.fiscal_year}"
+                        f"<br><b>⚠️ FILING CONFLICT</b>"
+                        f"<br>Originally filed: <b>${original_val/1e9:.3f}B</b> (accn {original_accn})"
+                        f"<br>Recast in later filing: <b>${recast_val/1e9:.3f}B</b> (accn {recast_accn})"
+                        f"<br>Chart shows most-recently-filed value"
+                        f"<br>Concept: {f.concept}"
+                    )
+                else:
+                    hover = (
+                        f"{TICKER_NAMES[t]} FY{f.fiscal_year}"
+                        f"<br><b>${f.value/1e9:.3f}B</b>"
+                        f"<br>Concept: {f.concept}"
+                        f"<br>Accession: {f.accession}"
+                    )
                 rows.append({
                     "year": f.fiscal_year, "ticker": t,
                     "value_B": f.value / 1e9,
                     "concept": f.concept,
                     "accession": f.accession,
                     "source_url": f.source_url,
-                    "hover": (
-                        f"{TICKER_NAMES[t]} FY{f.fiscal_year}"
-                        f"<br><b>${f.value/1e9:.3f}B</b>"
-                        f"<br>Concept: {f.concept}"
-                        f"<br>Accession: {f.accession}"
-                    ),
+                    "hover": hover,
+                    "has_conflict": has_conflict,
                 })
     return pd.DataFrame(rows)
 
@@ -542,9 +590,20 @@ def render_ask() -> None:
     if ask_btn and question.strip():
         agent = load_agent()
         with st.spinner("Analyzing SEC filings…"):
-            result = agent.invoke({"question": question.strip()})
-        st.session_state["last_ask_result"] = result
-        st.session_state["last_ask_question"] = question.strip()
+            try:
+                result = agent.invoke({"question": question.strip()})
+                st.session_state["last_ask_result"] = result
+                st.session_state["last_ask_question"] = question.strip()
+            except Exception as exc:
+                msg = str(exc)
+                if "429" in msg or "RESOURCE_EXHAUSTED" in msg or "rate_limit" in msg.lower() or "RateLimit" in type(exc).__name__:
+                    st.warning(
+                        "⏳ **API rate limit reached.** The LLM provider is temporarily "
+                        "out of quota. Please wait a few minutes and try again, or switch "
+                        f"`LLM_PROVIDER` in `.env`.\n\n`{msg[:120]}`"
+                    )
+                else:
+                    st.error(f"Agent error: {msg[:200]}")
 
     # Display last result
     result = st.session_state.get("last_ask_result")
@@ -559,9 +618,25 @@ def render_ask() -> None:
         st.warning(result["final_answer"])
         st.caption(f"Question type: `{result.get('question_type', '?')}` | Refused by agent")
     else:
-        # Answer
-        st.success("✅ Answer verified against retrieved facts") if result.get("verify_passed") else None
-        st.markdown(result["final_answer"])
+        if result.get("verify_passed"):
+            st.success("Answer verified against retrieved facts")
+        answer_text = str(result.get("final_answer", ""))
+        st.markdown(answer_text)
+
+        # Conflict alert — shown before expanders so it's visible immediately
+        agent_conflicts: list[dict] = result.get("conflicts", [])
+        if agent_conflicts:
+            for c in agent_conflicts:
+                delta = abs(c["latest_value"] - c["earliest_value"]) / 1e9
+                st.warning(
+                    f"⚠️ **Filing conflict detected — {c['company']} FY{c['fiscal_year']} {c['label']}**  \n"
+                    f"As originally filed: **${c['earliest_value']/1e9:.3f}B** "
+                    f"([{c['earliest_accn']}](https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&filenum=&accession={c['earliest_accn'].replace('-','')}))  \n"
+                    f"As recast in later filing: **${c['latest_value']/1e9:.3f}B** "
+                    f"([{c['latest_accn']}](https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&filenum=&accession={c['latest_accn'].replace('-','')}))  \n"
+                    f"Δ ${delta:.3f}B — a reclassification between filings. "
+                    f"The answer above surfaces both values."
+                )
 
         # Citation expanders
         facts: list[FinancialFact] = result.get("facts", [])
@@ -596,16 +671,136 @@ def render_ask() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Tab: Evaluation (Phase 7 stub)
+# Tab: Evaluation — Phase 7
 # ---------------------------------------------------------------------------
+
+_RESULTS_PATH = Path("eval/results.json")
+_VERDICT_COLOR = {
+    "PASS": "✅", "FAIL": "❌",
+    "REFUSE_CORRECT": "✅", "REFUSE_WRONG": "🔴",
+    "MANUAL_CHECK": "🔍", "ERROR": "💥",
+}
+
 
 def render_evaluation():
     st.header("Evaluation Results")
-    st.info(
-        "Evaluation framework (Phase 7) not yet built. "
-        "Will show: answer correctness, citation accuracy, hallucination rate "
-        "(# unanswerable questions answered instead of refused / total unanswerable)."
+    st.caption(
+        "30-question labeled eval set covering factual lookup, derived metrics, comparison, "
+        "quant-to-narrative, unanswerable (hallucination check), and conflict/restatement. "
+        "Ground-truth values are as-originally-reported (earliest-filed), not pipeline output. "
+        "Run `python eval/run_eval.py` to regenerate."
     )
+
+    if not _RESULTS_PATH.exists():
+        st.warning(
+            "No results file found. Run the eval:\n\n"
+            "```\npython eval/run_eval.py\n```"
+        )
+        return
+
+    import json
+    data = json.loads(_RESULTS_PATH.read_text())
+    if data.get("summary", {}).get("partial"):
+        done = data["summary"].get("questions_completed", "?")
+        total = data["summary"].get("questions_total", 30)
+        st.info(f"⏳ **Partial run** — {done}/{total} questions completed. "
+                f"Re-run `python eval/run_eval.py` after Gemini quota resets for full results.")
+    summary = data.get("summary", {})
+    results = data.get("results", [])
+
+    # ── Headline metrics ───────────────────────────────────────────────────
+    hr = summary.get("hallucination_rate")
+    na = summary.get("numeric_accuracy")
+    rp = summary.get("refusal_precision")
+
+    col1, col2, col3, col4 = st.columns(4)
+    col1.metric("Total questions", summary.get("total", len(results)))
+    if hr is not None:
+        col2.metric(
+            "Hallucination rate",
+            f"{hr*100:.1f}%",
+            delta=f"{summary.get('hallucinated_count',0)}/{summary.get('unanswerable_total',0)} unanswered",
+            delta_color="inverse",
+        )
+    if na is not None:
+        col3.metric("Numeric accuracy", f"{na*100:.1f}%")
+    if rp is not None:
+        col4.metric("Refusal precision", f"{rp*100:.1f}%")
+
+    st.divider()
+
+    # ── Interpretation ─────────────────────────────────────────────────────
+    with st.expander("Interpretation", expanded=True):
+        if hr is not None:
+            if hr == 0.0:
+                st.success(
+                    f"**Hallucination rate: {hr*100:.1f}%** — the agent refused every unanswerable "
+                    f"question ({summary.get('unanswerable_total',0)}/5). The verify+refuse loop is working."
+                )
+            else:
+                st.warning(
+                    f"**Hallucination rate: {hr*100:.1f}%** — the agent answered "
+                    f"{summary.get('hallucinated_count',0)} out of {summary.get('unanswerable_total',0)} "
+                    f"questions it should have refused. These are false-positive answers."
+                )
+        st.write(
+            "**Hallucination rate** is the headline metric: it counts unanswerable questions "
+            "(forward-looking, out-of-scope companies, non-filing data) that the agent answered "
+            "instead of refusing. A 0% rate means the system never fabricates answers for "
+            "questions outside its knowledge. Numeric accuracy reflects how often the dollar "
+            "figures the agent cited match the XBRL ground truth within ±2%."
+        )
+        st.write(
+            "**First thing to improve:** expand the eval set (currently 29 questions), "
+            "add more adversarial unanswerable questions, and improve quant-to-narrative "
+            "scoring beyond substring matching."
+        )
+
+    st.divider()
+
+    # ── Per-question results table ─────────────────────────────────────────
+    st.subheader("Per-question results")
+    rows = []
+    for r in results:
+        rows.append({
+            "ID": r["id"],
+            "Category": r["category"],
+            "Question": r["question"][:80] + ("…" if len(r["question"]) > 80 else ""),
+            "Verdict": _VERDICT_COLOR.get(r["verdict"], "?") + " " + r["verdict"],
+            "Expected": r.get("expected_display", ""),
+            "Detail": r.get("detail", "")[:80],
+            "Citations": r.get("citations_count", 0),
+        })
+    df = pd.DataFrame(rows)
+    st.dataframe(df, use_container_width=True, hide_index=True)
+
+    # ── By category breakdown ──────────────────────────────────────────────
+    st.subheader("By category")
+    cats = {}
+    for r in results:
+        cat = r["category"]
+        cats.setdefault(cat, {"total": 0, "pass": 0, "fail": 0, "refuse_correct": 0, "refuse_wrong": 0})
+        cats[cat]["total"] += 1
+        v = r["verdict"]
+        if v in ("PASS", "REFUSE_CORRECT"):
+            cats[cat]["pass"] += 1
+        elif v == "REFUSE_WRONG":
+            cats[cat]["refuse_wrong"] += 1
+        else:
+            cats[cat]["fail"] += 1
+
+    cat_rows = []
+    for cat, counts in cats.items():
+        total = counts["total"]
+        pct = counts["pass"] / total * 100 if total else 0
+        cat_rows.append({
+            "Category": cat,
+            "Total": total,
+            "Pass / Correct": counts["pass"],
+            "Fail / Hallucinated": counts["fail"] + counts["refuse_wrong"],
+            "Pass rate": f"{pct:.0f}%",
+        })
+    st.dataframe(pd.DataFrame(cat_rows), use_container_width=True, hide_index=True)
 
 
 # ---------------------------------------------------------------------------

@@ -1,4 +1,9 @@
-"""Embedding provider abstraction. Mirrors src/llm.py — swap with one env var."""
+"""Embedding provider abstraction.
+
+The FAISS index is always built with Gemini embeddings (models/gemini-embedding-001).
+Embeddings always use Gemini regardless of LLM_PROVIDER — the LLM provider only
+controls the generation model (classify / synthesize / verify), not the vector search.
+"""
 
 import os
 
@@ -6,16 +11,12 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-_provider = os.getenv("LLM_PROVIDER", "gemini")
-
 
 def get_embeddings():
-    """Return a LangChain-compatible Embeddings object configured from env vars."""
-    if _provider == "gemini":
-        from langchain_google_genai import GoogleGenerativeAIEmbeddings
+    """Return Gemini embeddings. GEMINI_API_KEY must be set in .env."""
+    from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
-        return GoogleGenerativeAIEmbeddings(
-            model=os.getenv("EMBEDDING_MODEL", "models/gemini-embedding-001"),
-            google_api_key=os.environ["GEMINI_API_KEY"],
-        )
-    raise ValueError(f"Unsupported LLM_PROVIDER: {_provider!r}. Only 'gemini' is wired up.")
+    return GoogleGenerativeAIEmbeddings(
+        model=os.getenv("EMBEDDING_MODEL", "models/gemini-embedding-001"),
+        google_api_key=os.environ["GEMINI_API_KEY"],
+    )

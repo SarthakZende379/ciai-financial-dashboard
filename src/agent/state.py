@@ -23,6 +23,10 @@ class AgentState(TypedDict):
     facts: list[FinancialFact]
     metrics: list[ComputedMetric]
     chunks: list[NarrativeChunk]
+    # Conflicts: same (concept, period_end) has different values across filings.
+    # Each entry: {company, label, fiscal_year, earliest_accn, earliest_value,
+    #              latest_accn, latest_value, all_values, all_accessions}
+    conflicts: list[dict]
 
     # ── Working state ───────────────────────────────────────────────────────
     draft_answer: str

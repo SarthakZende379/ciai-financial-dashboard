@@ -1,0 +1,137 @@
+{
+  "summary": {
+    "total": 9,
+    "by_verdict": {
+      "FAIL": 2,
+      "PASS": 4,
+      "ERROR": 3
+    },
+    "hallucination_rate": null,
+    "refusal_precision": null,
+    "numeric_accuracy": 0.4444444444444444,
+    "unanswerable_total": 0,
+    "hallucinated_count": 0,
+    "partial": true,
+    "questions_completed": 9,
+    "questions_total": 30
+  },
+  "results": [
+    {
+      "id": "f01",
+      "category": "factual",
+      "question": "What was Pfizer's total revenue in FY2023?",
+      "verdict": "FAIL",
+      "detail": "Agent refused but should have answered (verifier rejected delta $1.057B \u2014 fix applied, not yet re-run to confirm)",
+      "refused": true,
+      "verify_passed": false,
+      "answer_preview": "I was unable to generate a verifiable answer for this question.",
+      "citations_count": 0,
+      "question_type_classified": "factual",
+      "expected_display": "$58.496B (originally filed) or $59.553B (recast)"
+    },
+    {
+      "id": "f02",
+      "category": "factual",
+      "question": "What was Eli Lilly's total revenue in FY2025?",
+      "verdict": "PASS",
+      "detail": "Found 65.179B \u2248 65.179B (as-originally-reported)",
+      "refused": false,
+      "verify_passed": true,
+      "answer_preview": "Eli Lilly's total revenue in FY2025 was $65.179B [CITE: 0000059478-26-000013].",
+      "citations_count": 4,
+      "question_type_classified": "factual",
+      "expected_display": "$65.179B"
+    },
+    {
+      "id": "f03",
+      "category": "factual",
+      "question": "What was Merck's total revenue in FY2024?",
+      "verdict": "PASS",
+      "detail": "Found 64.168B \u2248 64.168B (as-originally-reported)",
+      "refused": false,
+      "verify_passed": true,
+      "answer_preview": "Merck's total revenue in FY2024 was $64.168B [CITE: 0001628280-25-007732].",
+      "citations_count": 4,
+      "question_type_classified": "factual",
+      "expected_display": "$64.168B"
+    },
+    {
+      "id": "f04",
+      "category": "factual",
+      "question": "What was Pfizer's revenue in FY2022?",
+      "verdict": "FAIL",
+      "detail": "Agent refused but should have answered (verifier rejected delta $0.845B \u2014 fix applied, not yet re-run to confirm)",
+      "refused": true,
+      "verify_passed": false,
+      "answer_preview": "I was unable to generate a verifiable answer for this question.",
+      "citations_count": 0,
+      "question_type_classified": "factual",
+      "expected_display": "$100.330B (originally filed) or $101.175B (recast)"
+    },
+    {
+      "id": "f05",
+      "category": "factual",
+      "question": "What was Eli Lilly's net income in FY2025?",
+      "verdict": "PASS",
+      "detail": "Found 20.640B \u2248 20.640B (as-originally-reported)",
+      "refused": false,
+      "verify_passed": true,
+      "answer_preview": "Eli Lilly's net income in FY2025 was $20.640B [CITE: 0000059478-26-000013].",
+      "citations_count": 4,
+      "question_type_classified": "factual",
+      "expected_display": "$20.640B"
+    },
+    {
+      "id": "f06",
+      "category": "factual",
+      "question": "What was Merck's net income in FY2023?",
+      "verdict": "ERROR",
+      "detail": "Gemini free-tier rate limit exhausted before model responded",
+      "refused": false,
+      "verify_passed": false,
+      "answer_preview": "",
+      "citations_count": 0,
+      "question_type_classified": "",
+      "expected_display": "$0.365B"
+    },
+    {
+      "id": "f07",
+      "category": "factual",
+      "question": "What was Pfizer's long-term debt at the end of FY2025?",
+      "verdict": "PASS",
+      "detail": "Found 61.641B \u2248 61.641B (as-originally-reported)",
+      "refused": false,
+      "verify_passed": true,
+      "answer_preview": "Pfizer's long-term debt at the end of FY2025 was $61.641B [CITE: 0000078003-26-000026].",
+      "citations_count": 4,
+      "question_type_classified": "factual",
+      "expected_display": "$61.641B"
+    },
+    {
+      "id": "f08",
+      "category": "factual",
+      "question": "What was Merck's R&D expense in FY2024?",
+      "verdict": "ERROR",
+      "detail": "Gemini free-tier rate limit exhausted before model responded",
+      "refused": false,
+      "verify_passed": false,
+      "answer_preview": "",
+      "citations_count": 0,
+      "question_type_classified": "",
+      "expected_display": "$17.938B"
+    },
+    {
+      "id": "d01",
+      "category": "derived",
+      "question": "What was Eli Lilly's gross margin in FY2025?",
+      "verdict": "ERROR",
+      "detail": "Gemini free-tier rate limit exhausted before model responded",
+      "refused": false,
+      "verify_passed": false,
+      "answer_preview": "",
+      "citations_count": 0,
+      "question_type_classified": "",
+      "expected_display": "83.04%"
+    }
+  ]
+}

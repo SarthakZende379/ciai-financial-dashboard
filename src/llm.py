@@ -1,4 +1,9 @@
-"""LLM provider abstraction. Set LLM_PROVIDER=gemini (default) in .env to swap later."""
+"""LLM provider abstraction. Set LLM_PROVIDER in .env to swap providers.
+
+Supported providers:
+  gemini (default) — Gemini 2.0/2.5 Flash via google-genai
+  groq              — LLaMA 3.3 70B via Groq (free tier, fast)
+"""
 
 import os
 
@@ -19,4 +24,14 @@ def get_llm():
             google_api_key=os.environ["GEMINI_API_KEY"],
             temperature=0,
         )
-    raise ValueError(f"Unsupported LLM_PROVIDER: {_provider!r}. Only 'gemini' is wired up.")
+
+    if _provider == "groq":
+        from langchain_groq import ChatGroq
+
+        return ChatGroq(
+            model=os.getenv("LLM_MODEL", "llama-3.3-70b-versatile"),
+            api_key=os.environ["GROQ_API_KEY"],
+            temperature=0,
+        )
+
+    raise ValueError(f"Unsupported LLM_PROVIDER: {_provider!r}. Set to 'gemini' or 'groq'.")
